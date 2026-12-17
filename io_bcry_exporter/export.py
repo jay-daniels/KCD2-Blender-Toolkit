@@ -94,6 +94,17 @@ class CrytekDaeExporter:
         write_scripts(self=self, config=self._config)
 
     def _prepare_for_export(self):
+        protected = sorted({
+            obj.name
+            for node in utils.get_export_nodes(self._config.export_selected_nodes)
+            for obj in node.all_objects
+            if obj.get("kcd2_native_clothing_data")
+        })
+        if protected:
+            raise exceptions.BCryException(
+                "Export blocked: BCry cannot preserve KCD2 clothing data on "
+                + ", ".join(protected)
+            )
         utils.clean_file(self._config.export_selected_nodes)
 
         if self._config.fix_weights:

@@ -22,3 +22,35 @@ I have tested creating the following Assets & can confirm that they work (mostly
 - Helmets (need to modify the visor bone roll -180 deg in edit mode)
 - Clothing
 - Body Meshes (there might be some funky morphtargets missing but seems OK in practice?) 
+
+### Native KCD2 clothing morph round-trip (experimental)
+
+In the KCD2 Toolkit sidebar, select **Import Native Clothing Morphs (.skin)** and
+choose a base (LOD0) skin. This opens an unrigged inspection mesh with shape keys
+in compiled render-vertex order. In **Object Data Properties → Shape Keys**,
+inspect a target with its slider, or edit the shape key itself. Select **Export
+Native Clothing Morphs (.skin)** and choose a new output file. Keep the unmodified
+source at its import path. The source is checked against its import hash. The
+Blender object is a preview; it does not display the full skin rig.
+
+For the supported CrCh 0x746 single-mesh layout with one 0x802 morph chunk, the
+native export keeps all source chunks and replaces only the packed values of
+existing morphs. An unchanged round-trip is byte-identical. Fixed topology,
+original base coordinates, original morph names, existing affected vertex
+ranges and encodable displacement bounds are required. The exporter rejects
+unsupported edits instead of writing a broken mesh. It does **not** rebuild
+topology, skinning, other native clothing data, or LODs, or export the original
+source in place. The normal BCry flow refuses objects tagged with native
+clothing data to avoid silently stripping it.
+
+Local regression checks with original LOD0 fixtures you supply:
+
+```sh
+blender -b --factory-startup --python-exit-code 1 \
+  --python tests/check_native_morph_roundtrip.py -- /path/to/one.skin /path/to/two.skin
+```
+
+The check exercises both Blender operators, byte-identical export, a controlled
+one-byte morph change and rejection of base mesh edits. No game assets are
+bundled. KCD2 in-game fitting, remeshed skin export and regeneration of
+dependent data remain unverified.
