@@ -172,3 +172,20 @@ def read_preview(blob):
     if not morphs:
         raise SkinFormatError("No clothing morphs in this asset")
     return vertices, triangles, morphs
+
+
+def read_vertex_uvs(blob, vertex_count):
+    """Read KCD2 float32 UV stream 2 in native render-vertex order."""
+    matches = []
+    for kind, version, data in read_chunks(blob):
+        if kind != 0x1016 or len(data) < STREAM.size:
+            continue
+        _, key, count, width, _, _ = STREAM.unpack_from(data)
+        if key == 2:
+            if (version != 0x800 or count != vertex_count or width != 8
+                    or len(data) != STREAM.size + count * width):
+                raise SkinFormatError("Unsupported native UV stream")
+            matches.append(tuple(Struct("<2f").iter_unpack(data[STREAM.size:])))
+    if len(matches) != 1 or any(not all(map(isfinite, pair)) for pair in matches[0]):
+        raise SkinFormatError("Expected one finite native UV stream")
+    return matches[0]

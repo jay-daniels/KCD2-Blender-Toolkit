@@ -34,6 +34,16 @@ def _inputs(context):
     return source, target, points, faces
 
 
+def corner_uvs(mesh, layer_name):
+    layer = mesh.uv_layers.get(layer_name)
+    if layer is None:
+        raise SkinFormatError(f"No original UV layer named {layer_name}")
+    result = [[] for _ in mesh.vertices]
+    for loop, uv in zip(mesh.loops, layer.data):
+        result[loop.vertex_index].append(tuple(uv.uv))
+    return result
+
+
 class Exporter_KCD2_MorphBinding(bpy.types.Operator, ExportHelper):
     """Suggest exact surface bindings; unresolved points must be reviewed"""
     bl_idname = "export_scene.kcd2_morph_binding"
@@ -41,10 +51,20 @@ class Exporter_KCD2_MorphBinding(bpy.types.Operator, ExportHelper):
     filename_ext = ".json"
     filter_glob: StringProperty(default="*.json", options={'HIDDEN'})
 
+    source_uv_layer: StringProperty(
+        name="Original UV Layer",
+        description="Optional unchanged Blender UV layer imported from the source; never name a new atlas",
+        default="",
+    )
+
+    def draw(self, context):
+        self.layout.prop(self, "source_uv_layer")
+
     def execute(self, context):
         try:
-            source, _, points, faces = _inputs(context)
-            bindings, summary = suggest_exact_bindings(source, points)
+            source, target, points, faces = _inputs(context)
+            uvs = corner_uvs(target.data, self.source_uv_layer) if self.source_uv_layer else None
+            bindings, summary = suggest_exact_bindings(source, points, uvs)
             mapping = {
                 "version": 1,
                 "source_sha256": sha256(source).hexdigest(),

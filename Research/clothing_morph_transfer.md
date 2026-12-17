@@ -3,7 +3,7 @@
 ## Status
 
 * **Native preview and unchanged-geometry export:** import a supported compiled LOD0 `.skin`. Export retains the original compiled mesh, rig and all non-morph chunks, allowing edits within the existing morph spans and quantized bounds.
-* **Transfer onto edited geometry:** the transfer can produce Blender shape keys on a separate target with a reviewed binding map. The binding map generator currently suggests only **exact coincident matches with equivalent motion**. It does not silently choose seam sides, fit a dissimilar template, or infer attachments from material names. Individual surface and attachment bindings are explicit.
+* **Transfer onto edited geometry:** the transfer can produce Blender shape keys on a separate target with a reviewed binding map. The binding map generator currently suggests only **exact coincident matches with equivalent motion**, optionally using an unchanged source UV layer to narrow the candidates. It does not silently choose seam sides, fit a dissimilar template, or infer attachments from material names. Individual surface and attachment bindings are explicit.
 * **Rebuilt native mesh export is not implemented.** A shape-key preview is not a game asset. The native exporter and BCry guard intentionally refuse this case rather than returning a file that dropped clothing data. KCD2 validation of rebuilt meshes remains open.
 
 ## Why bind first?
@@ -16,7 +16,7 @@ Geometric correspondence followed by deformation transfer is an established appr
 
 1. Use **Import Native Clothing Morphs (.skin)** for the source. It is an inspection object in exact compiled vertex order, not a fully shaded or rigged import.
 2. On a separate editable copy, align the target in the same model space, apply transforms, and remove/apply modifiers deliberately. Do not apply transforms to a posed display scene in lieu of aligning model space. The target must have unique mesh data and no existing shape keys.
-3. Select the preview and the target, making the target active. Use **Create Morph Binding Map** to create a new JSON without overwriting an existing one. The list is indexed by target vertex. `null` means unassigned. The JSON is bound to the exact source bytes and to target point order, coordinates, and face connectivity.
+3. Select the preview and the target, making the target active. Use **Create Morph Binding Map** to create a new JSON without overwriting an existing one. If the target retains the original UVs, enter their exact layer name in **Original UV Layer**. Do not select a repacked atlas. All corners must be recognized before UVs can narrow an ambiguous position, and differing morphs remain unassigned. The list is indexed by target vertex. `null` means unassigned. The JSON is bound to the exact source bytes and to target point order, coordinates, and face connectivity.
 4. Review bindings using original indices or explicit landmarks. Use the same triangle for all vertices within one rigid island. Do not automatically fix unassigned vertices just to get a preview.
 5. With the same two objects selected, use **Apply Morph Binding Map (Preview)**. Review all source shapes at zero, intermediate, and full weight. Inspect seams, leather offset, stiff parts, and scabbard/blade registration. Compare against the original under equivalent poses.
 

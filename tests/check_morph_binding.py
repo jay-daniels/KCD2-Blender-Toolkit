@@ -12,7 +12,7 @@ from mathutils import Vector
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import io_KCD2_Blender_Toolkit as toolkit
 from io_KCD2_Blender_Toolkit.handlers import morph_transfer as transfer
-from io_KCD2_Blender_Toolkit.handlers.skin_morphs import read_preview
+from io_KCD2_Blender_Toolkit.handlers.skin_morphs import read_preview, read_vertex_uvs
 
 args = sys.argv[sys.argv.index("--") + 1:]
 fixture = Path(args[0]).resolve()
@@ -50,6 +50,23 @@ with TemporaryDirectory() as work:
     else:
         raise AssertionError("The operator accepted ambiguous assignments")
     assert obj.data.shape_keys is None
+    native_uv = read_vertex_uvs(source, len(base))
+    layer = mesh.uv_layers.new(name="Native UV")
+    for corner, loop in zip(layer.data, mesh.loops):
+        u, v = native_uv[loop.vertex_index]
+        corner.uv = (u, 1 - v)
+    uv_path = Path(work) / "seam-bindings.json"
+    assert bpy.ops.export_scene.kcd2_morph_binding(filepath=str(uv_path), source_uv_layer=layer.name) == {'FINISHED'}
+    uv_mapping = json.loads(uv_path.read_text())
+    assert sum(bind is None for bind in uv_mapping["bindings"]) < sum(
+        bind is None for bind in mapping["bindings"]
+    )
+    for morph in original:
+        deltas = dict(morph.deltas())
+        for index, binding in enumerate(uv_mapping["bindings"]):
+            if binding is not None:
+                assert deltas.get(index) == deltas.get(binding["vertex"])
+    print("DUEL_NATIVE_UV_SEAM_DISAMBIGUATION_PASS")
     mapping["bindings"] = [{"vertex": i} for i in range(len(base))]
     path.write_text(json.dumps(mapping))
     assert bpy.ops.import_scene.kcd2_morph_binding(filepath=str(path)) == {'FINISHED'}
@@ -131,7 +148,9 @@ if len(args) > 1:
     for obj in bpy.data.objects:
         if obj.type == 'MESH' and "belt" in obj.name.lower():
             points = [tuple(vertex.co) for vertex in obj.data.vertices]
-            _, summary = transfer.suggest_exact_bindings(source, points)
+            from io_KCD2_Blender_Toolkit.handlers.morph_transfer_ops import corner_uvs
+            uvs = corner_uvs(obj.data, "Source UV") if "Source UV" in obj.data.uv_layers else None
+            _, summary = transfer.suggest_exact_bindings(source, points, uvs)
             print("DUEL_EDITED_BINDING_AUDIT", obj.name, len(points),
                   "identity transform", obj.matrix_world.is_identity, summary)
 toolkit.unregister()

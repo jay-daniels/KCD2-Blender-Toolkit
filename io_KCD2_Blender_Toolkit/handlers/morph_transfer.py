@@ -6,7 +6,7 @@ from struct import pack
 
 from mathutils import Vector
 
-from .skin_morphs import SkinFormatError, read_preview
+from .skin_morphs import SkinFormatError, read_preview, read_vertex_uvs
 
 EPSILON = 1e-8
 
@@ -23,9 +23,16 @@ def fingerprint(points, faces):
     return digest.hexdigest()
 
 
-def suggest_exact_bindings(source, points):
-    """Only suggest coincident native indices with equivalent deltas in all shapes."""
+def suggest_exact_bindings(source, points, source_corner_uvs=None):
+    """Use exact positions and optionally original Blender corner UVs at seams.
+
+    Every corner must be recognized; conflicting motion still requires splitting
+    the target vertex or an explicit artist decision.
+    """
     vertices, _, morphs = read_preview(source)
+    if source_corner_uvs is not None and len(source_corner_uvs) != len(points):
+        raise SkinFormatError("Expected original corner UVs for every target point")
+    native_uvs = read_vertex_uvs(source, len(vertices)) if source_corner_uvs is not None else None
     indices = defaultdict(list)
     for index, position in enumerate(vertices):
         indices[position].append(index)
@@ -33,20 +40,31 @@ def suggest_exact_bindings(source, points):
     zero = (0., 0., 0.)
     bindings = []
     summary = {"resolved": 0, "ambiguous": 0, "unmatched": 0}
-    for point in points:
+    for index, point in enumerate(points):
         candidates = indices.get(tuple(point), ())
         if not candidates:
             summary["unmatched"] += 1
             bindings.append(None)
             continue
-        first = candidates[0]
-        if any(channel.get(first, zero) != channel.get(i, zero)
-               for channel in deltas for i in candidates[1:]):
+        def agrees(options):
+            first = options[0]
+            return all(channel.get(first, zero) == channel.get(i, zero)
+                       for channel in deltas for i in options[1:])
+
+        if not agrees(candidates) and native_uvs is not None and source_corner_uvs[index]:
+            matches = [
+                [i for i in candidates if abs(u - native_uvs[i][0]) <= 1e-5
+                 and abs((1 - v) - native_uvs[i][1]) <= 1e-5]
+                for u, v in source_corner_uvs[index]
+            ]
+            if all(matches):
+                candidates = sorted({i for corner in matches for i in corner})
+        if not agrees(candidates):
             summary["ambiguous"] += 1
             bindings.append(None)
             continue
         summary["resolved"] += 1
-        bindings.append({"vertex": first})
+        bindings.append({"vertex": candidates[0]})
     return bindings, summary
 
 
