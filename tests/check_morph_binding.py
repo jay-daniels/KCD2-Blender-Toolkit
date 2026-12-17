@@ -11,7 +11,7 @@ from mathutils import Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import io_KCD2_Blender_Toolkit as toolkit
-from io_KCD2_Blender_Toolkit.handlers import morph_transfer as transfer
+from io_KCD2_Blender_Toolkit.handlers import morph_projection as projection, morph_transfer as transfer
 from io_KCD2_Blender_Toolkit.handlers.skin_morphs import read_preview, read_vertex_uvs
 
 args = sys.argv[sys.argv.index("--") + 1:]
@@ -96,14 +96,25 @@ with TemporaryDirectory() as work:
     bpy.context.collection.objects.link(new_obj)
     select(preview, new_obj)
     mapped_points = [tuple(v.co) for v in new_mesh.vertices]
+    for poly in preview.data.polygons:
+        poly.select = poly.index == triangle_index
+    group = new_obj.vertex_groups.new(name="Leather")
+    group.add([0], 1., 'REPLACE')
     path = Path(work) / "new_geometry.json"
     path.write_text(json.dumps({
         "version": 1, "source_sha256": hashlib.sha256(source).hexdigest(),
         "target_sha256": transfer.fingerprint(mapped_points, [(0, 1, 2)]),
-        "bindings": [{"triangle": triangle_index, "weights": [1/3]*3},
+        "bindings": [None,
                      {"rigid_triangle": triangle_index}, {"rigid_triangle": triangle_index}],
     }))
-    assert bpy.ops.import_scene.kcd2_morph_binding(filepath=str(path)) == {'FINISHED'}
+    projected_path = Path(work) / "projected.json"
+    assert bpy.ops.export_scene.kcd2_project_morph_patch(
+        filepath=str(projected_path), binding_map=str(path), vertex_group=group.name
+    ) == {'FINISHED'}
+    projected_map = json.loads(projected_path.read_text())
+    assert projected_map["bindings"][0]["triangle"] == triangle_index
+    assert all(abs(w - 1/3) < 1e-4 for w in projected_map["bindings"][0]["weights"])
+    assert bpy.ops.import_scene.kcd2_morph_binding(filepath=str(projected_path)) == {'FINISHED'}
     for morph in original:
         old_key = preview.data.shape_keys.key_blocks[morph.name]
         new_key = new_obj.data.shape_keys.key_blocks[morph.name]
@@ -142,6 +153,28 @@ with patch.object(transfer, "read_preview", return_value=(base, [(0, 1, 2)], [Te
     else:
         raise AssertionError("Reordered vertices accepted")
 print("LEATHER_OFFSET_AND_RIGID_ATTACHMENT_PASS")
+
+# A point halfway between two near layers may not silently bind to one.
+plane0 = [(0., 0., 0.), (1., 0., 0.), (0., 1., 0.)]
+plane1 = [(x, y, .002) for x, y, _ in plane0]
+points3d = [(.2, .3, .001), (.2, .3, .0001), (10., 10., 10.), (.3, .4, 0.)]
+map3d = {
+    "version": 1, "source_sha256": hashlib.sha256(source).hexdigest(),
+    "target_sha256": transfer.fingerprint(points3d, []),
+    "bindings": [None, None, None, {"fixed": True}],
+}
+with patch.object(projection, "read_preview", return_value=(plane0 + plane1,
+                  [(0, 1, 2), (3, 4, 5)], [])):
+    bound, counts = projection.suggest_surface_bindings(
+        source, points3d, [], map3d, [1, 0], [3, 2, 1, 0], .003, .0002
+    )
+    assert counts == {"projected": 1, "ambiguous": 1, "unmatched": 1, "preserved": 1}
+    assert [None, {"triangle": 0}, None, {"fixed": True}] == [
+        {k: v for k, v in entry.items() if k != "weights"} if entry else None
+        for entry in bound["bindings"]
+    ]
+    assert map3d["bindings"][1] is None
+print("AMBIGUOUS_CLOSE_SURFACES_REFUSED_PASS")
 
 if len(args) > 1:
     bpy.ops.wm.open_mainfile(filepath=args[1])

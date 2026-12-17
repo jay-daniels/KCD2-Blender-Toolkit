@@ -19,6 +19,7 @@ class UI_Import(UI_BasePanel):
         layout.operator("import_scene.kcd2_morph_preview", text="Import Native Clothing Morphs (.skin)")
         layout.operator("export_scene.kcd2_native_morphs", text="Export Native Clothing Morphs (.skin)")
         layout.operator("export_scene.kcd2_morph_binding")
+        layout.operator("export_scene.kcd2_project_morph_patch")
         layout.operator("import_scene.kcd2_morph_binding")
         layout.operator("import_scene.kcd2_cgf", text="Import CGF (.cgf)")
 

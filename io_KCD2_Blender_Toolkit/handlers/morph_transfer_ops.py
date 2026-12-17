@@ -4,11 +4,12 @@ from hashlib import sha256
 from pathlib import Path
 
 import bpy
-from bpy.props import StringProperty
+from bpy.props import FloatProperty, StringProperty
 from bpy_extras.io_utils import ExportHelper, ImportHelper
 
+from .morph_projection import suggest_surface_bindings
 from .morph_transfer import fingerprint, suggest_exact_bindings, transferred_shapes
-from .skin_morphs import SkinFormatError
+from .skin_morphs import SkinFormatError, read_preview
 
 
 def _inputs(context):
@@ -116,4 +117,55 @@ class Importer_KCD2_MorphBinding(bpy.types.Operator, ImportHelper):
             self.report({'ERROR'}, str(error))
             return {'CANCELLED'}
         self.report({'INFO'}, f"Created {len(shapes)} preview shape keys; native mesh export is unavailable")
+        return {'FINISHED'}
+
+
+class Exporter_KCD2_ProjectMorphPatch(bpy.types.Operator, ExportHelper):
+    """Fill unassigned bindings by projecting a target group onto selected source faces"""
+    bl_idname = "export_scene.kcd2_project_morph_patch"
+    bl_label = "Project 3D Morph Patch (Binding Map)"
+    filename_ext = ".json"
+    filter_glob: StringProperty(default="*.json", options={'HIDDEN'})
+    binding_map: StringProperty(name="Input Binding Map", subtype='FILE_PATH')
+    vertex_group: StringProperty(name="Target Vertex Group")
+    max_distance: FloatProperty(name="Maximum Distance", subtype='DISTANCE', default=.003, min=0.)
+    ambiguity_distance: FloatProperty(name="Ambiguity Distance", subtype='DISTANCE',
+                                      default=.00010, min=0., precision=5)
+
+    def draw(self, context):
+        for field in ("binding_map", "vertex_group", "max_distance", "ambiguity_distance"):
+            self.layout.prop(self, field)
+
+    def execute(self, context):
+        try:
+            source, target, points, faces = _inputs(context)
+            preview = next(obj for obj in context.selected_objects if obj != target
+                           and "kcd2_source_sha256" in obj)
+            reference_points, reference_faces, _ = read_preview(source)
+            if (not preview.matrix_world.is_identity or preview.modifiers
+                    or tuple(tuple(v.co) for v in preview.data.vertices) != reference_points
+                    or tuple(tuple(p.vertices) for p in preview.data.polygons) != reference_faces):
+                raise SkinFormatError("Source preview geometry must match the imported native mesh")
+            selected = [poly.index for poly in preview.data.polygons if poly.select]
+            if len(selected) == len(reference_faces):
+                raise SkinFormatError("Select only the corresponding source patch, not the entire mesh")
+            group = target.vertex_groups.get(self.vertex_group)
+            if group is None:
+                raise SkinFormatError("Specify a target vertex group for this same patch")
+            targets = [v.index for v in target.data.vertices
+                       if any(g.group == group.index and g.weight > 0 for g in v.groups)]
+            path = Path(bpy.path.abspath(self.binding_map))
+            mapping = json.loads(path.read_text(encoding="utf-8"))
+            result, counts = suggest_surface_bindings(
+                source, points, faces, mapping, selected, targets,
+                self.max_distance, self.ambiguity_distance,
+            )
+            with Path(self.filepath).open("x", encoding="utf-8") as output:
+                json.dump(result, output, indent=2)
+                output.write("\n")
+        except (OSError, ValueError) as error:
+            self.report({'ERROR'}, str(error))
+            return {'CANCELLED'}
+        self.report({'INFO'}, "Projected: {projected}; ambiguous: {ambiguous}; "
+                    "outside patch range: {unmatched}; unchanged: {preserved}".format(**counts))
         return {'FINISHED'}
