@@ -25,6 +25,8 @@ I have tested creating the following Assets & can confirm that they work (mostly
 
 ### Native KCD2 clothing morph round-trip (experimental)
 
+For the separate preview workflow on edited meshes, see [Clothing morph transfer](Research/clothing_morph_transfer.md).
+
 In the KCD2 Toolkit sidebar, select **Import Native Clothing Morphs (.skin)** and
 choose a base (LOD0) skin. This opens an unrigged inspection mesh with shape keys
 in compiled render-vertex order. In **Object Data Properties → Shape Keys**,

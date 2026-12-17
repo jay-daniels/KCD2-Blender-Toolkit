@@ -1,0 +1,137 @@
+"""Integration test: run with Blender, a local Duel .skin and optional Duel .blend."""
+import hashlib
+import json
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+import bpy
+from mathutils import Vector
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import io_KCD2_Blender_Toolkit as toolkit
+from io_KCD2_Blender_Toolkit.handlers import morph_transfer as transfer
+from io_KCD2_Blender_Toolkit.handlers.skin_morphs import read_preview
+
+args = sys.argv[sys.argv.index("--") + 1:]
+fixture = Path(args[0]).resolve()
+source = fixture.read_bytes()
+base, triangles, original = read_preview(source)
+toolkit.register()
+
+def select(source_obj, target):
+    for obj in bpy.context.selected_objects:
+        obj.select_set(False)
+    source_obj.select_set(True)
+    target.select_set(True)
+    bpy.context.view_layer.objects.active = target
+
+def equivalent(a, b):
+    return (Vector(a) - Vector(b)).length < 1e-6
+
+with TemporaryDirectory() as work:
+    assert bpy.ops.import_scene.kcd2_morph_preview(filepath=str(fixture)) == {'FINISHED'}
+    preview = bpy.context.active_object
+    mesh = bpy.data.meshes.new("Duel test")
+    mesh.from_pydata(base, (), triangles)
+    obj = bpy.data.objects.new("Duel test", mesh)
+    bpy.context.collection.objects.link(obj)
+    select(preview, obj)
+    path = Path(work) / "bindings.json"
+    assert bpy.ops.export_scene.kcd2_morph_binding(filepath=str(path)) == {'FINISHED'}
+    mapping = json.loads(path.read_text())
+    assert len(mapping["bindings"]) == len(base)
+    assert any(bind is None for bind in mapping["bindings"])
+    try:
+        bpy.ops.import_scene.kcd2_morph_binding(filepath=str(path))
+    except RuntimeError as err:
+        assert "unresolved morph bindings" in str(err)
+    else:
+        raise AssertionError("The operator accepted ambiguous assignments")
+    assert obj.data.shape_keys is None
+    mapping["bindings"] = [{"vertex": i} for i in range(len(base))]
+    path.write_text(json.dumps(mapping))
+    assert bpy.ops.import_scene.kcd2_morph_binding(filepath=str(path)) == {'FINISHED'}
+    for morph in original:
+        actual = obj.data.shape_keys.key_blocks[morph.name]
+        expected = preview.data.shape_keys.key_blocks[morph.name]
+        assert all(equivalent(a.co, b.co) for a, b in zip(actual.data, expected.data))
+    assert not bpy.ops.export_scene.kcd2_native_morphs.poll()
+    print("DUEL_IDENTITY_TRANSFER_PASS", fixture.name)
+
+    # Replace the topology with a new surface sample and two rigid vertices
+    # driven by a real native triangle that moves in the first morph.
+    first_delta = dict(original[0].deltas())
+    triangle_index, corners = next(
+        (i, face) for i, face in enumerate(triangles)
+        if all(v in first_delta for v in face)
+        and (Vector(base[face[1]]) - Vector(base[face[0]])).cross(
+            Vector(base[face[2]]) - Vector(base[face[0]])
+        ).length > 1e-8
+    )
+    center = sum((Vector(base[i]) for i in corners), Vector()) / 3
+    projected = [tuple(center), tuple(center + Vector((.002, 0, 0))),
+                 tuple(center + Vector((0, .003, 0)))]
+    new_mesh = bpy.data.meshes.new("Duel generated geometry")
+    new_mesh.from_pydata(projected, [], [(0, 1, 2)])
+    new_obj = bpy.data.objects.new("Duel generated geometry", new_mesh)
+    bpy.context.collection.objects.link(new_obj)
+    select(preview, new_obj)
+    mapped_points = [tuple(v.co) for v in new_mesh.vertices]
+    path = Path(work) / "new_geometry.json"
+    path.write_text(json.dumps({
+        "version": 1, "source_sha256": hashlib.sha256(source).hexdigest(),
+        "target_sha256": transfer.fingerprint(mapped_points, [(0, 1, 2)]),
+        "bindings": [{"triangle": triangle_index, "weights": [1/3]*3},
+                     {"rigid_triangle": triangle_index}, {"rigid_triangle": triangle_index}],
+    }))
+    assert bpy.ops.import_scene.kcd2_morph_binding(filepath=str(path)) == {'FINISHED'}
+    for morph in original:
+        old_key = preview.data.shape_keys.key_blocks[morph.name]
+        new_key = new_obj.data.shape_keys.key_blocks[morph.name]
+        assert equivalent(new_key.data[0].co, sum((old_key.data[i].co for i in corners), Vector()) / 3)
+        assert abs((new_key.data[1].co - new_key.data[2].co).length
+                   - (Vector(projected[1]) - Vector(projected[2])).length) < 1e-6
+    print("DUEL_CHANGED_TOPOLOGY_PREVIEW_PASS", fixture.name)
+
+# Control test: rotate about Z 90 degrees, translate +3X. Both rigid distances
+# and the signed offset of a leather point above its face must survive.
+class TestMorph:
+    name = "test"
+
+    def deltas(self):
+        return iter(((0, (3, 0, 0)), (1, (2, 1, 0)), (2, (2, -1, 0))))
+
+base = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+points = [(0., 0., 0.), (.2, .3, .04), (1., 0., .2), (0., 2., .2), (.4, .4, .4)]
+faces = [(0, 1, 2), (0, 3, 4)]
+mapping = {
+    "version": 1,
+    "source_sha256": hashlib.sha256(source).hexdigest(),
+    "target_sha256": transfer.fingerprint(points, faces),
+    "bindings": [{"vertex": 0}, {"triangle": 0, "weights": [.5, .2, .3]},
+                 {"rigid_triangle": 0}, {"rigid_triangle": 0}, {"fixed": True}],
+}
+with patch.object(transfer, "read_preview", return_value=(base, [(0, 1, 2)], [TestMorph()])):
+    expected = [(3., 0., 0.), (2.7, .2, .04), (3., 1., .2), (1., 0., .2), points[-1]]
+    shapes = transfer.transferred_shapes(source, points, faces, mapping)
+    assert all(equivalent(a, b) for a, b in zip(shapes["test"], expected))
+    assert shapes == transfer.transferred_shapes(source, points, faces, mapping)
+    try:
+        transfer.transferred_shapes(source, points[::-1], faces, mapping)
+    except ValueError as err:
+        assert "vertex order" in str(err)
+    else:
+        raise AssertionError("Reordered vertices accepted")
+print("LEATHER_OFFSET_AND_RIGID_ATTACHMENT_PASS")
+
+if len(args) > 1:
+    bpy.ops.wm.open_mainfile(filepath=args[1])
+    for obj in bpy.data.objects:
+        if obj.type == 'MESH' and "belt" in obj.name.lower():
+            points = [tuple(vertex.co) for vertex in obj.data.vertices]
+            _, summary = transfer.suggest_exact_bindings(source, points)
+            print("DUEL_EDITED_BINDING_AUDIT", obj.name, len(points),
+                  "identity transform", obj.matrix_world.is_identity, summary)
+toolkit.unregister()

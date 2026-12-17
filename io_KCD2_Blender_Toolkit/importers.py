@@ -6,6 +6,7 @@ import math
 from bpy_extras.io_utils import ImportHelper
 from bpy.props import StringProperty, BoolProperty
 from .handlers import cgf_handler, skin_handler, collada_handler, glb_handler
+from .handlers.morph_transfer_ops import Exporter_KCD2_MorphBinding, Importer_KCD2_MorphBinding
 from .handlers.morph_preview import Exporter_KCD2_NativeMorphs, Importer_KCD2_MorphPreview
 from .handlers.skin_morphs import SkinFormatError, read_chunks
 
@@ -139,6 +140,8 @@ classes = (
     Importer_KCD2_SKIN,
     Importer_KCD2_MorphPreview,
     Exporter_KCD2_NativeMorphs,
+    Exporter_KCD2_MorphBinding,
+    Importer_KCD2_MorphBinding,
     Importer_KCD2_CGF
 )
 
