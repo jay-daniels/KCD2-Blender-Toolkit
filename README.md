@@ -35,6 +35,10 @@ Native Clothing Morphs (.skin)** and choose a new output file. Keep the unmodifi
 source at its import path. The source is checked against its import hash. The
 Blender object is a preview; it does not display the full skin rig.
 
+In the export file dialog, enable **Export Edited Morph Targets** to write shape
+key edits. It defaults to off, preserving the original native morph data byte for
+byte. It does not strip stock morphs or enable morph export on rebuilt meshes.
+
 For the supported CrCh 0x746 single-mesh layout with one 0x802 morph chunk, the
 native export keeps all source chunks and replaces only the packed values of
 existing morphs. An unchanged round-trip is byte-identical. Fixed topology,

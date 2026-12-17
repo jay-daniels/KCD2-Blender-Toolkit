@@ -4,7 +4,7 @@ from pathlib import Path
 
 import bpy
 from bpy_extras.io_utils import ExportHelper, ImportHelper
-from bpy.props import StringProperty
+from bpy.props import BoolProperty, StringProperty
 
 from .skin_morphs import SkinFormatError, read_preview
 from .skin_roundtrip import export_native_skin
@@ -66,6 +66,20 @@ class Exporter_KCD2_NativeMorphs(bpy.types.Operator, ExportHelper):
     filename_ext = ".skin"
     filter_glob: StringProperty(default="*.skin", options={'HIDDEN'}, maxlen=255)
 
+    include_morph_edits: BoolProperty(
+        name="Export Edited Morph Targets",
+        description="Apply edited shape keys to existing native morph targets; "
+                    "leave unchecked to preserve the original morph data",
+        default=False,
+    )
+
+    def draw(self, context):
+        layout = self.layout
+        layout.prop(self, "include_morph_edits")
+        layout.label(text="Original mesh topology is required.", icon='INFO')
+        if not self.include_morph_edits:
+            layout.label(text="Original morphs will be preserved.")
+
     @classmethod
     def poll(cls, context):
         obj = context.active_object
@@ -88,28 +102,36 @@ class Exporter_KCD2_NativeMorphs(bpy.types.Operator, ExportHelper):
             vertices, triangles, _ = read_preview(source)
             if tuple(tuple(poly.vertices) for poly in obj.data.polygons) != triangles:
                 raise SkinFormatError("Topology changed; native .skin mesh rebuilding is unsupported")
+            self._validate_base(obj.data.vertices, vertices)
             keys = obj.data.shape_keys
-            if keys is None or keys.reference_key is None:
-                raise SkinFormatError("Missing native morph shape keys")
-            basis = keys.reference_key
-            if (not keys.use_relative or any(
-                key.relative_key != basis or key.vertex_group
-                for key in keys.key_blocks if key != basis
-            )):
-                raise SkinFormatError("Native shape keys must remain relative to Basis without masks")
-            for coords in (obj.data.vertices, basis.data):
-                if len(coords) != len(vertices) or any(
-                    tuple(item.co) != pos
-                    for item, pos in zip(coords, vertices)
-                ):
-                    raise SkinFormatError("Base vertices changed or were reordered")
-            positions = {key.name: [tuple(point.co) for point in key.data]
-                         for key in keys.key_blocks if key != basis}
-            result = export_native_skin(source, positions)
+            if keys is not None and keys.reference_key is not None:
+                self._validate_base(keys.reference_key.data, vertices)
+            result = source
+            if self.include_morph_edits:
+                if keys is None or keys.reference_key is None:
+                    raise SkinFormatError("Missing native morph shape keys")
+                basis = keys.reference_key
+                if (not keys.use_relative or any(
+                    key.relative_key != basis or key.vertex_group
+                    for key in keys.key_blocks if key != basis
+                )):
+                    raise SkinFormatError("Native shape keys must remain relative to Basis without masks")
+                positions = {key.name: [tuple(point.co) for point in key.data]
+                             for key in keys.key_blocks if key != basis}
+                result = export_native_skin(source, positions)
             with output.open("xb") as destination:
                 destination.write(result)
         except (KeyError, OSError, ValueError) as error:
             self.report({'ERROR'}, str(error))
             return {'CANCELLED'}
-        self.report({'INFO'}, "Wrote native .skin; only existing morph deltas can change")
+        message = ("Wrote native .skin with existing morph edits"
+                   if self.include_morph_edits else "Wrote native .skin with original morphs preserved")
+        self.report({'INFO'}, message)
         return {'FINISHED'}
+
+    @staticmethod
+    def _validate_base(coords, vertices):
+        if len(coords) != len(vertices) or any(
+            tuple(item.co) != position for item, position in zip(coords, vertices)
+        ):
+            raise SkinFormatError("Base vertices changed or were reordered")

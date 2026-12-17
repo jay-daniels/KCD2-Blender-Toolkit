@@ -20,7 +20,7 @@ for fixture_name in fixtures:
     obj = bpy.context.active_object
     with TemporaryDirectory() as work:
         dest = Path(work) / "identical.skin"
-        assert bpy.ops.export_scene.kcd2_native_morphs(filepath=str(dest)) == {'FINISHED'}
+        assert bpy.ops.export_scene.kcd2_native_morphs(filepath=str(dest), include_morph_edits=True) == {'FINISHED'}
         assert dest.read_bytes() == source
         target = original[0]
         vertex, delta = next(target.deltas())
@@ -33,8 +33,11 @@ for fixture_name in fixtures:
         key = obj.data.shape_keys.key_blocks[target.name]
         point = key.data[vertex]
         point.co[axis] += shift * step
+        preserved = Path(work) / "preserved.skin"
+        assert bpy.ops.export_scene.kcd2_native_morphs(filepath=str(preserved)) == {'FINISHED'}
+        assert preserved.read_bytes() == source, "Unchecked must preserve original morphs"
         edited = Path(work) / "edited.skin"
-        assert bpy.ops.export_scene.kcd2_native_morphs(filepath=str(edited)) == {'FINISHED'}
+        assert bpy.ops.export_scene.kcd2_native_morphs(filepath=str(edited), include_morph_edits=True) == {'FINISHED'}
         result = edited.read_bytes()
         assert len(source) == len(result)
         assert sum(a != b for a, b in zip(source, result)) == 1
