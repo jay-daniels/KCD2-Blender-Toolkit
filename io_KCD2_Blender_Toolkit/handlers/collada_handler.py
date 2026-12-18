@@ -26,6 +26,8 @@ def import_collada(filepath, context, operator):
             glb_armature.name = armature_name
 
         elif obj.type == 'MESH':
+            if getattr(operator, 'protect_clothing_data', False):
+                obj['kcd2_native_clothing_data'] = 'Native clothing data detected'
             mesh = obj.data
 
             if glb_armature:
@@ -68,7 +70,7 @@ def get_matched_materials(filepath):
     }
 
 def fix_material_slots(obj, filepath): 
-    if re.search('\.\d{3}$', obj.name):
+    if re.search(r'\.\d{3}$', obj.name):
         return
 
     matched_materials = get_matched_materials(filepath)

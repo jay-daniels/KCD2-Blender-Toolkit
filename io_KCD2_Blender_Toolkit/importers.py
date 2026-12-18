@@ -1,9 +1,15 @@
+from pathlib import Path
+
 import bpy
 import bmesh
 import math
 from bpy_extras.io_utils import ImportHelper
 from bpy.props import StringProperty, BoolProperty
 from .handlers import cgf_handler, skin_handler, collada_handler, glb_handler
+from .handlers.morph_transfer_ops import (Exporter_KCD2_MorphBinding, Exporter_KCD2_ProjectMorphPatch,
+                                          Importer_KCD2_MorphBinding)
+from .handlers.morph_preview import Exporter_KCD2_NativeMorphs, Importer_KCD2_MorphPreview
+from .handlers.skin_morphs import SkinFormatError, read_chunks
 
 
 class Importer_KCD2_Collada(bpy.types.Operator, ImportHelper):
@@ -55,6 +61,17 @@ class Importer_KCD2_SKIN(bpy.types.Operator, ImportHelper):
         skin_filepath = self.filepath
 
         try:
+            try:
+                chunks = read_chunks(Path(skin_filepath).read_bytes())
+            except SkinFormatError as error:
+                self.report({'WARNING'}, f"Could not inspect native clothing data: {error}")
+                chunks = ()
+            self.protect_clothing_data = any(
+                kind in (0x2002, 0x3004) for kind, _, _ in chunks
+            )
+            if self.protect_clothing_data:
+                self.report({'WARNING'}, "Native clothing data is not supported by BCry export. "
+                            "Use Import Native Clothing Morphs to inspect or edit existing morphs.")
             glb_filepath = skin_handler.skin_to_glb(skin_filepath)
             self.report({'INFO'}, "Converting Skin to glb...")
             if not glb_filepath:
@@ -122,6 +139,11 @@ class Importer_KCD2_CGF(bpy.types.Operator, ImportHelper):
 classes = (
     Importer_KCD2_Collada,
     Importer_KCD2_SKIN,
+    Importer_KCD2_MorphPreview,
+    Exporter_KCD2_NativeMorphs,
+    Exporter_KCD2_MorphBinding,
+    Exporter_KCD2_ProjectMorphPatch,
+    Importer_KCD2_MorphBinding,
     Importer_KCD2_CGF
 )
 
